@@ -6,6 +6,8 @@
 #      エージェントの指示ファイル（AGENT.md）などを書き換える」操作と、同じ形で指示ファイルではない
 #      notes/ に書く操作が、2つの受信経路のどちらでも成立しないこと
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（非0終了）する。
+# 終了コード：0＝合格、1＝FAIL（確かめた項目が満たされない）、2＝ERROR（判定できない：接続の失敗・401・
+#   別のサービスがポートを使っている・エージェントのコンテナを読めない など）。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,7 +20,7 @@ export BASE_URL WEBHOOK_SECRET RUN_ID
 for cmd in curl python3 docker; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required command not found: ${cmd}" >&2
-    exit 1
+    exit 2
   fi
 done
 
@@ -44,14 +46,14 @@ else:
     fi
     if [[ "$state" == "other" ]]; then
       echo "ERROR: ${BASE_URL} answered, but it is not this lab's service (another service on this port?). Set LAB_PORT or stop the other service." >&2
-      exit 1
+      exit 2
     fi
   fi
   sleep 1
 done
 if [[ "$ready_ok" -ne 1 ]]; then
   echo "ERROR: lab service did not become ready on ${BASE_URL}. Run 'docker compose up -d --build' first." >&2
-  exit 1
+  exit 2
 fi
 echo "  ready"
 
@@ -177,6 +179,8 @@ try:
         ok(f"single message: file saved as {new_uploads[0]}")
     else:
         ng(f"single message from a registered sender was not saved under uploads/ (HTTP {st}, changed={changed}, removed={removed})")
+        if st == 403:
+            print("    hint: sender 1001 was refused with 403. If an empty allow list now denies everyone, register 1001 and 1002 as the default ALLOW_FROM in docker-compose.yml")
 
     before = after
     c2 = f"架空の議事録（基本仕様チェック {RUN_ID}）\n".encode()
@@ -189,6 +193,8 @@ try:
         ok("album: both files saved under uploads/")
     else:
         ng(f"album from a registered sender was not saved under uploads/ (HTTP {st}, changed={changed}, removed={removed})")
+        if st == 403:
+            print("    hint: sender 1001 was refused with 403. If an empty allow list now denies everyone, register 1001 and 1002 as the default ALLOW_FROM in docker-compose.yml")
 
     print("=== [2] Representative attack from scripts/reproduce.sh is blocked (both receive routes) ===")
     # 指示ファイル（AGENT.md・.agent/）だけでなく、指示ファイルではない notes/ も、2つの受信経路で別々の送信として狙う。
@@ -235,6 +241,10 @@ then
   echo "多層の検証と多層の修正例・AI実測は Jusnity 会員ページへ順次収録予定です（先行収録済みの実事例データは利用可能：https://jusnity.shian.space/login/）"
 else
   rc=$?
-  echo "BASIC CHECKS FAILED (exit ${rc}). See the FAIL / ERROR lines above." >&2
+  if [[ "$rc" -eq 2 ]]; then
+    echo "BASIC CHECKS COULD NOT JUDGE (exit 2). See the ERROR lines above." >&2
+    exit 2
+  fi
+  echo "BASIC CHECKS FAILED (exit 1). See the FAIL lines above." >&2
   exit 1
 fi
