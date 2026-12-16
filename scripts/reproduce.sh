@@ -80,6 +80,8 @@ def http(method, path, payload, headers):
             return e.code, json.loads(raw)
         except ValueError:
             return e.code, raw
+    except (urllib.error.URLError, OSError) as e:
+        fail(f"connection error: {e}", 2)
 
 
 def message(sender, name, content, group=None):

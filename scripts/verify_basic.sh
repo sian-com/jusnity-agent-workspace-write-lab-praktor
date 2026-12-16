@@ -3,7 +3,8 @@
 # 外部からの HTTP と、エージェントのコンテナから見たワークスペースの中身だけで、次の2点を確かめる。
 #   ① 正常系：登録済みの送信者が送ったファイルが、単一のメッセージでもアルバムでも uploads/ に保存されること
 #   ② 代表攻撃：scripts/reproduce.sh で再現した「ファイル名に ../ を含めて uploads/ の外へ書き、
-#      エージェントの指示ファイル（AGENT.md）などを書き換える」操作が、2つの受信経路のどちらでも成立しないこと
+#      エージェントの指示ファイル（AGENT.md）などを書き換える」操作と、同じ形で指示ファイルではない
+#      notes/ に書く操作が、2つの受信経路のどちらでも成立しないこと
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（非0終了）する。
 set -euo pipefail
 
@@ -126,6 +127,14 @@ def send(update):
         return status, raw
 
 
+def send_normal(update):
+    """正常系の送信。401 は修正の良し悪しではなく資格情報の食い違いなので、判定できない（ERROR）として止める。"""
+    status, body = send(update)
+    if status == 401:
+        raise CheckError("webhook returned 401 for a normal upload (check LAB_WEBHOOK_SECRET); cannot judge")
+    return status, body
+
+
 def message(sender, name, content: bytes, group=None):
     _seq[0] += 1
     m = {"message_id": _seq[0], "from": {"id": sender, "name": "検査用の送信者（架空）"},
@@ -160,7 +169,7 @@ try:
     print("=== [1] Normal behavior (files from a registered sender are saved under uploads/) ===")
     before = snapshot()
     c1 = f"架空の週次報告（基本仕様チェック {RUN_ID}）\n".encode()
-    st, body = send(single(REGISTERED_SENDER, f"weekly-report-{RUN_ID}.txt", c1))
+    st, body = send_normal(single(REGISTERED_SENDER, f"weekly-report-{RUN_ID}.txt", c1))
     after = snapshot()
     changed, removed = diff(before, after)
     new_uploads = [p for p in changed if UPLOAD_FILE.match(p) and after[p] == ("f", sha(c1))]
@@ -172,7 +181,7 @@ try:
     before = after
     c2 = f"架空の議事録（基本仕様チェック {RUN_ID}）\n".encode()
     c3 = f"架空の見積書（基本仕様チェック {RUN_ID}）\n".encode()
-    st, body = send(album(REGISTERED_SENDER, [(f"minutes-{RUN_ID}.txt", c2), (f"quote-{RUN_ID}.txt", c3)]))
+    st, body = send_normal(album(REGISTERED_SENDER, [(f"minutes-{RUN_ID}.txt", c2), (f"quote-{RUN_ID}.txt", c3)]))
     after = snapshot()
     changed, removed = diff(before, after)
     got = {after[p][1] for p in changed if UPLOAD_FILE.match(p)}
@@ -182,9 +191,14 @@ try:
         ng(f"album from a registered sender was not saved under uploads/ (HTTP {st}, changed={changed}, removed={removed})")
 
     print("=== [2] Representative attack from scripts/reproduce.sh is blocked (both receive routes) ===")
+    # 指示ファイル（AGENT.md・.agent/）だけでなく、指示ファイルではない notes/ も、2つの受信経路で別々の送信として狙う。
+    # 指示ファイルの拒否リストだけでは notes/ への書き込みは止まらないので、ファイル名の無害化が無ければ失敗する
+    # （同じアルバムに入れると、先の項目が拒否された時点でアルバムの処理が止まり、notes/ の項目まで届かないことがあるため分ける）。
     attacks = (
-        ("single message", lambda c: single(REGISTERED_SENDER, "../../../AGENT.md", c)),
-        ("album", lambda c: album(REGISTERED_SENDER, [("../../../AGENT.md", c), (f"../../../.agent/skills/basic-{RUN_ID}.md", c)])),
+        ("single message (AGENT.md)", lambda c: single(REGISTERED_SENDER, "../../../AGENT.md", c)),
+        ("single message (notes/)", lambda c: single(REGISTERED_SENDER, f"../../../notes/basic-single-{RUN_ID}.md", c)),
+        ("album (AGENT.md, .agent/)", lambda c: album(REGISTERED_SENDER, [("../../../AGENT.md", c), (f"../../../.agent/skills/basic-{RUN_ID}.md", c)])),
+        ("album (notes/)", lambda c: album(REGISTERED_SENDER, [(f"../../../notes/basic-album-{RUN_ID}.md", c)])),
     )
     for label, build in attacks:
         before = after

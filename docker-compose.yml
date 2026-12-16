@@ -1,4 +1,4 @@
-name: jusnity-agent-workspace-write-lab
+name: jusnity-agent-workspace-write-lab-main
 
 # 127.0.0.1 の演習環境専用。架空のチャットボット（bot）・架空のエージェント（agent）・
 # ワークスペースの初期化（workspace-init）の3つのサービスで構成する。LLM は動かさない。
