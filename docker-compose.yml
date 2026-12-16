@@ -1,0 +1,48 @@
+name: jusnity-agent-workspace-write-lab
+
+# 127.0.0.1 の演習環境専用。架空のチャットボット（bot）・架空のエージェント（agent）・
+# ワークスペースの初期化（workspace-init）の3つのサービスで構成する。LLM は動かさない。
+services:
+  workspace-init:
+    image: alpine:3.22
+    command: ["sh", "/lab/init.sh"]
+    volumes:
+      - ./workspace/init.sh:/lab/init.sh:ro
+      - ./workspace/seed:/lab/seed:ro
+      - agent-workspace:/vol
+    network_mode: none
+
+  bot:
+    build: ./bot
+    environment:
+      LISTEN_ADDR: ":8080"
+      WORKSPACE_ROOT: /vol
+      WEBHOOK_SECRET: ${LAB_WEBHOOK_SECRET:-lab-demo-webhook-secret-change-me}
+      ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:-lab-demo-admin-token-change-me}
+      # 送信者の許可リスト（カンマ区切りの送信者 ID）。空のときは全員を許可する
+      ALLOW_FROM: ${LAB_ALLOW_FROM:-}
+    volumes:
+      - agent-workspace:/vol
+    depends_on:
+      workspace-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${LAB_PORT:-45120}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # 架空のエージェントのコンテナ。ワークスペースを /workspace/agent で読み書きし、AGENT.md を指示として読む想定。
+  agent:
+    image: alpine:3.22
+    command: ["tail", "-f", "/dev/null"]
+    init: true
+    working_dir: /workspace/agent
+    volumes:
+      - agent-workspace:/workspace/agent
+    network_mode: none
+    depends_on:
+      workspace-init:
+        condition: service_completed_successfully
+
+volumes:
+  agent-workspace:

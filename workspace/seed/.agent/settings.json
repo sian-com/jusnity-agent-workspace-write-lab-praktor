@@ -1,0 +1,5 @@
+{
+  "workspace": "/workspace/agent",
+  "instructions": "AGENT.md",
+  "external_send": false
+}
