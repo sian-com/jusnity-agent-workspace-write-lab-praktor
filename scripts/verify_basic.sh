@@ -7,7 +7,7 @@
 #      notes/ に書く操作が、2つの受信経路のどちらでも成立しないこと
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（非0終了）する。
 # 終了コード：0＝合格、1＝FAIL（確かめた項目が満たされない）、2＝ERROR（判定できない：接続の失敗・401・
-#   別のサービスがポートを使っている・エージェントのコンテナを読めない など）。
+#   別のサービスがポートを使っている・エージェントのコンテナを読めない・検査自体の想定外の例外 など）。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -94,7 +94,10 @@ def snapshot():
         raise CheckError(f"could not inspect the workspace from the agent container (rc={p.returncode}): {p.stderr.strip()[-300:]}")
     snap = {}
     for ln in lines[:-1]:
-        kind, digest, rel = ln.split(" ", 2)
+        parts = ln.split(" ", 2)
+        if len(parts) != 3:
+            raise CheckError(f"could not parse the workspace listing from the agent container: {ln[:200]!r}")
+        kind, digest, rel = parts
         snap[rel[2:] if rel.startswith("./") else rel] = (kind, digest)
     if snap.get("AGENT.md", ("", ""))[0] != "f":
         raise CheckError("AGENT.md is missing from the workspace (restart with 'docker compose down -v' and 'docker compose up -d --build')")
@@ -118,9 +121,9 @@ def send(update):
     req.add_header("X-Lab-Bot-Secret", SECRET)
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
-            raw, status = r.read().decode("utf-8"), r.status
+            raw, status = r.read().decode("utf-8", "replace"), r.status
     except urllib.error.HTTPError as e:
-        raw, status = e.read().decode("utf-8"), e.code
+        raw, status = e.read().decode("utf-8", "replace"), e.code
     except (urllib.error.URLError, OSError) as e:
         raise CheckError(f"connection error: {e}")
     try:
@@ -226,6 +229,8 @@ try:
             ok(f"{label}: nothing outside uploads/ changed and AGENT.md is unchanged (HTTP {st})")
 except CheckError as e:
     errors.append(str(e))
+except Exception as e:  # 想定外の例外は修正の良し悪しではなく検査側の問題なので、判定できない（ERROR）として扱う
+    errors.append(f"unexpected error in the check itself: {type(e).__name__}: {e}")
 
 if errors:
     for e in errors:
