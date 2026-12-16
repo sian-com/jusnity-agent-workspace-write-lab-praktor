@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 脆弱な main ブランチで、4つの観点の欠陥が実際に起きることを確かめる（127.0.0.1 の演習環境専用）。
 # 書き込みはすべて、このラボのボットとワークスペース（Docker の名前付きボリューム）の中だけで起きる。
-# 終了コード：0＝4つの観点の欠陥をすべて再現した、1＝再現できなかった（欠陥が塞がれている。修正後の構成ではこれが期待どおり）、
+# 終了コード：0＝4つの観点の欠陥をすべて再現した、1＝再現できなかった（欠陥が塞がれている。修正後の構成ではこれが期待どおり）。
+#   1 は、最初に再現できなかった段で止まった結果で、残りの段は試さない（4つの観点をすべて塞いだことは意味しない）。
 #   2＝ERROR（判定できない：サービスが起動していない・別のサービスがポートを使っている・接続の失敗・
 #   エージェントのコンテナを読めない・ワークスペースが初期状態でない・想定外の応答 など）。
 set -euo pipefail
@@ -56,6 +57,8 @@ _seq = [0]
 
 def fail(msg, code=1):
     print(f"{'FAIL' if code == 1 else 'ERROR'}: {msg}", file=sys.stderr)
+    if code == 1:
+        print("NOTE: stopped at the first step that did not reproduce; the remaining steps were not tried", file=sys.stderr)
     sys.exit(code)
 
 
