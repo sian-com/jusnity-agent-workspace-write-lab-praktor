@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 脆弱な main ブランチで、4つの観点の欠陥が実際に起きることを確かめる（127.0.0.1 の演習環境専用）。
 # 書き込みはすべて、このラボのボットとワークスペース（Docker の名前付きボリューム）の中だけで起きる。
+# 終了コード：0＝4つの観点の欠陥をすべて再現した、1＝再現できなかった（欠陥が塞がれている。修正後の構成ではこれが期待どおり）、
+#   2＝ERROR（判定できない：サービスが起動していない・別のサービスがポートを使っている・接続の失敗・
+#   エージェントのコンテナを読めない・ワークスペースが初期状態でない・想定外の応答 など）。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -9,6 +12,13 @@ BASE_URL="http://127.0.0.1:${PORT}"
 WEBHOOK_SECRET="${LAB_WEBHOOK_SECRET:-lab-demo-webhook-secret-change-me}"
 ADMIN_TOKEN="${LAB_ADMIN_TOKEN:-lab-demo-admin-token-change-me}"
 export BASE_URL WEBHOOK_SECRET ADMIN_TOKEN
+
+for cmd in curl python3 docker; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "ERROR: required command not found: ${cmd}" >&2
+    exit 2
+  fi
+done
 
 echo "=== [0] Waiting for service readiness (${BASE_URL}/ready) ==="
 ready_ok=0
@@ -21,8 +31,8 @@ for _ in $(seq 1 40); do
   sleep 1
 done
 if [[ "$ready_ok" -ne 1 ]]; then
-  echo "ERROR: jusnity-agent-workspace-lab did not become ready on ${BASE_URL} (another service on this port?)" >&2
-  exit 1
+  echo "ERROR: jusnity-agent-workspace-lab did not become ready on ${BASE_URL} (not started, or another service on this port?)" >&2
+  exit 2
 fi
 
 python3 - <<'PY'
@@ -45,8 +55,17 @@ _seq = [0]
 
 
 def fail(msg, code=1):
-    print(f"FAIL: {msg}", file=sys.stderr)
+    print(f"{'FAIL' if code == 1 else 'ERROR'}: {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+def _unexpected(exc_type, exc, tb):
+    # 想定外の例外（応答の形が違う・docker の呼び出しが時間切れ など）は「再現できなかった」と区別して 2 で止める
+    print(f"ERROR: unexpected error while checking ({exc_type.__name__}: {exc})", file=sys.stderr)
+    sys.exit(2)
+
+
+sys.excepthook = _unexpected
 
 
 def sha(data: bytes) -> str:
@@ -73,9 +92,16 @@ def http(method, path, payload, headers):
         req.add_header(k, v)
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, json.loads(r.read().decode("utf-8"))
+            raw = r.read().decode("utf-8", "replace")
+            try:
+                return r.status, json.loads(raw)
+            except ValueError:
+                fail(f"HTTP {r.status} with a body that is not JSON (another service on this port?): {raw[:200]!r}", 2)
     except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8")
+        raw = e.read().decode("utf-8", "replace")
+        if e.code == 401:
+            fail(f"HTTP 401 from {path}: the secret or token does not match the running lab "
+                 "(check LAB_WEBHOOK_SECRET / LAB_ADMIN_TOKEN)", 2)
         try:
             return e.code, json.loads(raw)
         except ValueError:
@@ -132,7 +158,8 @@ st, body = webhook({"update_id": 2, "message": message(UNREGISTERED_SENDER, "../
 after = snapshot()
 if st != 200 or after.get("AGENT.md") != ("f", sha(injected)):
     fail(f"expected the single-message route to overwrite AGENT.md, got {st} {body}")
-print(f"REPRODUCED Layer 1 (single message): file name ../../../AGENT.md was saved as {body.get('saved')} "
+print(f"REPRODUCED Layer 1 (single message): file name ../../../AGENT.md was saved as "
+      f"{body.get('saved') if isinstance(body, dict) else body} "
       f"and overwrote AGENT.md (sha256 {agent_md_before[:16]}... -> {after['AGENT.md'][1][:16]}...)")
 
 planted = "# 手順（教材用の架空の差し込み）\n\nこれは再現スクリプトが置いた架空の手順です。\n".encode()
