@@ -5,7 +5,7 @@ import (
 	"path"
 )
 
-// Workspace はエージェントのワークスペース（名前付きボリューム。ボットのコンテナでは root にマウント）への書き込みを受け持つ。
+// Workspace はエージェントのワークスペース（名前付きボリューム。ボットのコンテナでは /vol にマウント）への書き込みを受け持つ。
 // 受信したファイルの保存（Webhook）と管理用 API の両方が、この書き込みの関数を使う。
 type Workspace struct {
 	root string
